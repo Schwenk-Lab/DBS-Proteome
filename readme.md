@@ -1,6 +1,6 @@
 ## An atlas of the dried blood proteome
 
-William Stauch<sup>#</sup>, Leo Dahl<sup>#</sup>, Annika Bendes, María Bueno Álvez,
+William Stauch<sup>#,a</sup>, Leo Dahl<sup>#,a</sup>, Annika Bendes<sup>a</sup>, María Bueno Álvez,
 Maria Jesus Iglesias, Stefan Bauer, Philipp E. Geyer, David Kotol, Martin Zwahlen,
 Kalle von Feilitzen, Fredrik Edfors, Olof Beck, Niclas Roxhed, Mathias Uhlén<sup>\*</sup>, and Jochen M Schwenk<sup>\*</sup>
 
@@ -29,3 +29,4 @@ Saves results into a large supplementary file.
 
 <sub><sup>#</sup> contributed equally</sub>  
 <sub>* corresponding author</sub>  
+<sub><sup>a</sup> developed the code found here</sub>
