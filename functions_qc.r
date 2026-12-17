@@ -161,29 +161,161 @@ compare_qc <- function(qc_list, fn_suffix = "") {
 }
 
 # Barplot of paired protein correlations between sampletypes
-make_paired_corr_barplot <- function(qc_in, metadata, facet_method = TRUE) {
-  # Correlation histograms
-  plt <- qc_in$corr %>%
-    left_join(metadata$prot_info %>%
-                select(protein, contains("detectability"), method),
-              by = "protein") %>%
-    mutate(det_cat = case_when(detectability_dbs > 75 & detectability_plasma > 75 ~ "Detected",
-                               detectability_dbs > 75 & detectability_plasma < 25 ~ "DBS only",
-                               detectability_plasma > 75 & detectability_dbs < 25 ~ "Plasma only",
-                               TRUE ~ "Low detectability")) %>%
-    mutate(det_cat = factor(det_cat,
-                            levels = c("Low detectability", "Plasma only", "DBS only", "Detected"))) %>%
-    ggplot(aes(x = corr, fill = det_cat)) +
-    geom_histogram(colour = "black", linewidth = .4) +
-    xlim(-1, 1) +
-    scale_fill_manual(values = c("DBS only" = "#FB9A99", "Plasma only" = "#A6CEE3",
-                                 "Low detectability" = "#D9D9D9", "Detected" = "#1B9E77"),
-                      breaks = c("Detected", "DBS only", "Plasma only", "Low detectability")) +
-    labs(x = "Paired correlation", y = "Count", fill = "Protein\ndetectability") +
-    theme_classic(14)
+make_paired_corr_barplot <- function(qc_in, metadata, facet_method = TRUE,
+                                     col_by = c("detectability", "method"),
+                                     add_random_pairs = NULL) {
+  # add_random_pairs, if a data df, correlation across sample types for random pairs is calculated and superimposed as a density
+  
+  plt_dat <- qc_in$corr %>%
+    (function(x) {
+      if (col_by[1] == "detectability") {
+        x <- left_join(x, metadata$prot_info %>%
+                         select(protein, contains("detectability"), method),
+                       by = "protein") %>%
+          mutate(col_var = case_when(detectability_dbs > 75 & detectability_plasma > 75 ~ "Detected",
+                                     detectability_dbs > 75 & detectability_plasma < 25 ~ "DBS only",
+                                     detectability_plasma > 75 & detectability_dbs < 25 ~ "Plasma only",
+                                     TRUE ~ "Low detectability")) %>%
+          mutate(col_var = factor(col_var,
+                                  levels = c("Low detectability", "Plasma only", "DBS only", "Detected")))
+        
+      } else {
+        x <- left_join(x, metadata$prot_info %>%
+                         select(protein, method), by = "protein") %>%
+          mutate(col_var = method)
+        
+      }
+      
+      return(x)
+    })()
+  
+  # Get correlation for random pairs
+  if (is.data.frame(add_random_pairs)) {
+    # Calculate for number of pairs present
+    # Per method if selected
+    if (facet_method) {
+      random_cor <- add_random_pairs %>%
+        remove_repl(metadata) %>%
+        add_metadata(metadata, c(sampletype, samplenum), method) %>%
+        filter(name %in% plt_dat$protein) %>%
+        group_by(method) %>% nest() %>%
+        mutate(cor = map(data, function(d) {
+          d_pla <- pivot_wider(d, id_cols = c(samples, sampletype, samplenum))
+          d_dbs <- d_pla %>% filter(sampletype == "DBS")
+          d_pla <- d_pla %>% filter(sampletype == "Plasma")
+          d_dbs <- d_dbs[match(d_pla$samplenum, d_dbs$samplenum), ]
+          
+          random_cor <- sapply(seq(1, length(unique(d$name))), function(x) {
+            p1 = sample(unique(d$name), 1)
+            p2 = sample(setdiff(unique(d$name), p1), 1)
+            
+            tibble(p1, p2, corr = cor(
+              select(d_pla, all_of(p1)),
+              select(d_dbs, all_of(p2)),
+              use = "pairwise.complete.obs",
+              method = "spearman"
+            ))
+          }, simplify = FALSE) %>% bind_rows() %>%
+            mutate(method = method)
+          
+        })) %>%
+        pull(cor) %>% bind_rows()
+      
+    } else {
+      d_pla <- add_random_pairs %>%
+        remove_repl(metadata) %>%
+        add_metadata(metadata, c(sampletype, samplenum), long_out = FALSE)
+      d_dbs <- d_pla %>% filter(sampletype == "DBS")
+      d_pla <- d_pla %>% filter(sampletype == "Plasma")
+      d_dbs <- d_dbs[match(d_pla$samplenum, d_dbs$samplenum), ]
+      
+      random_cor <- sapply(seq(1, nrow(plt_dat)), function(x) {
+        p1 = sample(plt_dat$protein, 1)
+        p2 = sample(setdiff(plt_dat$protein, p1), 1)
+        
+        tibble(p1, p2, corr = cor(
+          select(d_pla, all_of(p1)),
+          select(d_dbs, all_of(p2)),
+          use = "pairwise.complete.obs",
+          method = "spearman"
+        ))
+      }, simplify = FALSE) %>% bind_rows()
+      
+    }
+  }
   
   if (facet_method) {
-    plt <- plt + facet_wrap2(~ method, scales = "free")
+    plt <- plt_dat %>% group_by(method) %>% nest() %>%
+      mutate(p = map(data, function(pd) {
+        p <- pd %>%
+          mutate(method = method) %>%
+          ggplot(aes(x = corr)) +
+          geom_histogram(aes(fill = col_var), colour = "black", linewidth = .4,
+                         bins = 30) +
+          geom_vline(xintercept = 0, linetype = 2, colour = "grey") +
+          facet_wrap(~ method) +
+          xlim(-1, 1) +
+          labs(x = "Paired correlation", y = "Count") +
+          theme_classic(14)
+        
+        md <- method
+        
+        if (is.data.frame(add_random_pairs)) {
+          bin_max <- max(hist(pd$corr, plot = FALSE, breaks = seq(-1, 1, length.out = 30))$counts)
+          
+          p <- p + geom_density(aes(y = after_stat(scaled) * bin_max),
+                                data = filter(random_cor, method == md),
+                                linetype = 2)
+        }
+        
+        if (col_by[1] == "detectability") {
+          p <- p +
+            scale_fill_manual(values = c("DBS only" = "#FB9A99", "Plasma only" = "#A6CEE3",
+                                         "Low detectability" = "#D9D9D9", "Detected" = "#1B9E77"),
+                              breaks = c("Detected", "DBS only", "Plasma only", "Low detectability")) +
+            labs(fill = "Protein\ndetectability")
+          
+        } else {
+          p <- p +
+            scale_fill_manual(values = c("PRM" = "#1375bd", "NULISA" = "#26a9e1",
+                                         "PEA" = "#13a79f", "DIA" = "#2bb672")) +
+            labs(fill = "Platform")
+        }
+        
+        return(p)
+      })) %>%
+      pull(p) %>%
+      wrap_plots(guides = "collect")
+    
+  } else {
+    plt <- ggplot(plt_dat, aes(x = corr)) +
+      geom_histogram(aes(fill = col_var), colour = "black", linewidth = .4,
+                     bins = 30) +
+      geom_vline(xintercept = 0, linetype = 2, colour = "grey") +
+      xlim(-1, 1) +
+      labs(x = "Paired correlation", y = "Count", fill = "Protein\ndetectability") +
+      theme_classic(14)
+    
+    if (is.data.frame(add_random_pairs)) {
+      bin_max <- max(hist(plt_dat$corr, plot = FALSE, breaks = seq(-1, 1, length.out = 30))$counts)
+      
+      plt <- plt + geom_density(aes(y = after_stat(scaled) * bin_max),
+                                data = random_cor, linetype = 2)
+    }
+    
+    if (col_by[1] == "detectability") {
+      plt <- plt +
+        scale_fill_manual(values = c("DBS only" = "#FB9A99", "Plasma only" = "#A6CEE3",
+                                     "Low detectability" = "#D9D9D9", "Detected" = "#1B9E77"),
+                          breaks = c("Detected", "DBS only", "Plasma only", "Low detectability")) +
+        labs(fill = "Protein\ndetectability")
+      
+    } else {
+      plt <- plt +
+        scale_fill_manual(values = c("PRM" = "#1375bd", "NULISA" = "#26a9e1",
+                                     "PEA" = "#13a79f", "DIA" = "#2bb672")) +
+        labs(fill = "Platform")
+    }
   }
   
   return(plt)

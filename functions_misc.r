@@ -210,9 +210,31 @@ make_volcano_plot <- function(p, x, y, col_by = NULL, facet_by = NULL, xlab = NU
 }
 
 # Make beta-beta plot comparing slopes from linear regression against different covariates
+# Small helper to get points to label in each quadrant
+slice_quadr <- function(x, q1 = 0, q2 = 0, q3 = 0, q4 = 0) {
+  bind_rows(
+    x %>% filter(est_Plasma > 0, est_DBS > 0) %>%
+      slice_max(est_Plasma + est_DBS, n = q1) %>%
+      mutate(quadr = "q1"),
+    x %>% filter(est_Plasma < 0, est_DBS > 0) %>%
+      slice_max(abs(est_Plasma) + est_DBS, n = q2) %>%
+      mutate(quadr = "q2"),
+    x %>% filter(est_Plasma < 0, est_DBS < 0) %>%
+      slice_max(abs(est_Plasma) + abs(est_DBS), n = q3) %>%
+      mutate(quadr = "q3"),
+    x %>% filter(est_Plasma > 0, est_DBS < 0) %>%
+      slice_max(est_Plasma + abs(est_DBS), n = q4) %>%
+      mutate(quadr = "q4")
+  ) %>% mutate(label = str_extract(name, "^[^_]*"))
+}
 make_betabeta_plot <- function(linreg_res, resp,
                                filter_p = 1.01, filter_type = c("and", "or"),
-                               paired_cor = NULL) {
+                               paired_cor = NULL,
+                               lbl_quadr = c(0, 0, 0, 0), lbl_size = 4) {
+  # paired_cor, data frame from qc list with correlation across sample types. If provided,
+  # points are coloured by correlation
+  # lbl_quadr, number of assays to label in each quadrant (counter-clockwise from top right)
+  
   plt_dat <- linreg_res %>%
     filter(response == resp) %>%
     pivot_wider(id_cols = name, values_from = c(est, p), names_from = sampletype) %>%
@@ -251,6 +273,13 @@ make_betabeta_plot <- function(linreg_res, resp,
   xymax <- max(abs(c(plt_dat$est_Plasma, plt_dat$est_DBS)))
   xylim <- c(-xymax, xymax)
   xybrk <- pretty(xylim, min.n = 5)
+  
+  # Label points if desired
+  if (any(lbl_quadr > 0)) {
+    lbl_dat <- slice_quadr(plt_dat, lbl_quadr[1], lbl_quadr[2], lbl_quadr[3], lbl_quadr[4])
+    plt <- plt +
+      geom_text_repel(aes(label = label), data = lbl_dat, size = lbl_size)
+  }
   
   plt <- plt +
     labs(x = "Beta (Plasma)", y = "Beta (DBS)") +
@@ -740,10 +769,18 @@ plot_hba_cor <- function(hba_cor, metadata) {
     theme_classic()
   
   # Scatter plot with densities on the sides
-  scatter <- hba_cor_df %>%
+  scatter_dat <- hba_cor_df %>%
     pivot_wider(id_cols = c(protein, method), names_from = sampletype, values_from = cor) %>%
-    filter(complete.cases(.)) %>%
-    ggplot(aes(x = Plasma, y = DBS, fill = method)) +
+    filter(complete.cases(.))
+  # Label some of the more extreme points
+  lbl_dat <- bind_rows(
+    slice_min(scatter_dat, DBS, n = 5),
+    slice_max(scatter_dat, DBS, n = 5),
+    slice_max(scatter_dat, Plasma, n = 5),
+    slice_max(scatter_dat, DBS + Plasma, n = 6)
+  ) %>% distinct() %>%
+    left_join(metadata$prot_info %>% select(protein, gene), by = "protein")
+  scatter <- ggplot(scatter_dat, aes(x = Plasma, y = DBS)) +
     geom_hline(yintercept = 0, linetype = 3, colour = "grey85") +
     geom_vline(xintercept = 0, linetype = 3, colour = "grey85") +
     geom_vline(aes(xintercept = cor, linetype = type),
@@ -754,12 +791,13 @@ plot_hba_cor <- function(hba_cor, metadata) {
                data = filter(p_df, sampletype == "DBS")) +
     scale_linetype_manual(values = c("P-value" = 3, "FDR" = 2)) +
     geom_abline(slope = 1, intercept = 0, linetype = 3, colour = "grey85") +
-    geom_point(alpha = 1, size = 2, shape = 21) +
-    scale_fill_manual(values = colrs) +
+    geom_point(aes(colour = method), alpha = 1, size = 2) +
+    geom_text_repel(aes(label = gene), data = lbl_dat) +
+    scale_colour_manual(values = colrs) +
     xlim(-1, 1) + ylim(-1, 1) +
-    labs(x = "HBA1 correlation, Plasma", y = "HBA1 correlation, DBS",
-         fill = "Platform") +
-    theme_classic() +
+    labs(x = "HBA1 correlation, Plasma", y = "HBA1 correlation, DBS", colour = "Platform") +
+    # theme_classic() +
+    plot_theme(base_theme = theme_classic()) +
     theme(legend.position = "inside", legend.position.inside = c(0.15, .85))
   sc_dens_plasma <- hba_cor_df %>%
     # Remove points that are NA in any of the sample types to not get density where there are no points in the scatter plot
@@ -794,11 +832,11 @@ plot_hba_cor <- function(hba_cor, metadata) {
     scale_colour_manual(values = colrs) +
     scale_linetype_manual(values = c("P-value" = 3, "FDR" = 2)) +
     theme_void()
-  scatter <- wrap_plots(sc_dens_plasma, plot_spacer(),
-                        scatter, sc_dens_dbs,
-                        design = "AAAB\nCCCD\nCCCD\nCCCD")
+  scatter2 <- wrap_plots(sc_dens_plasma, plot_spacer(),
+                         scatter, sc_dens_dbs,
+                         design = "AAAB\nCCCD\nCCCD\nCCCD")
   
-  list(hist = hist, dens = dens, scatter = scatter)
+  list(hist = hist, dens = dens, scatter = scatter, scatter2 = scatter2)
 }
 
 # Compare measured absolute concentrations to concentrations from HPA
@@ -914,9 +952,15 @@ make_conc_comp_plots <- function(data_raw, metadata) {
     group_by(method) %>% nest() %>%
     mutate(plt = map(data, function(plt_dat) {
       # Genes to label
-      lbl_gene <- switch(method,
-                         "PRM" = c("HBA1_PRM", "APOA4_ALVQQMEQLR_PRM"),
-                         "NULISA (absolute)" = c("IL1B_NULISA_AQ", "IKBKG_NULISA_AQ"))
+      # lbl_gene <- switch(method,
+      #                    "PRM" = c("HBA1_PRM", "APOA4_ALVQQMEQLR_PRM"),
+      #                    "NULISA (absolute)" = c("IL1B_NULISA_AQ", "IKBKG_NULISA_AQ"))
+      lbl_gene <- plt_dat %>%
+        mutate(conc_diff = abs(log10(Plasma) - log10(DBS))) %>%
+        # (one per gene)
+        slice_max(conc_diff, n = 1, by = gene) %>%
+        slice_max(conc_diff, n = 3) %>%
+        pull(protein)
       
       plt_fun(plt_dat, x = "Plasma", y = "DBS",
               xname = "Plasma concentration [pg/mL]",
@@ -929,32 +973,60 @@ make_conc_comp_plots <- function(data_raw, metadata) {
     }))
   
   hpa_plts_plasma <- conc %>%
-    select(gene, mean, hpa_ms_pgml, hpa_im_pgml, sampletype, method) %>%
+    select(protein, gene, mean, hpa_ms_pgml, hpa_im_pgml, sampletype, method) %>%
     filter(sampletype == "Plasma") %>%
     pivot_longer(c(hpa_ms_pgml, hpa_im_pgml), names_to = "hpa_type", values_to = "hpa_pgml") %>%
     group_by(hpa_type, method) %>% nest() %>%
     mutate(plt = map(data, function(plt_dat) {
+      # Mark those deviating the most from the middle line
+      lbl_gene <- plt_dat %>%
+        mutate(conc_diff = abs(log10(mean) - log10(hpa_pgml))) %>%
+        # (one per gene)
+        slice_max(conc_diff, n = 1, by = gene) %>%
+        slice_max(conc_diff, n = 3) %>%
+        pull(protein)
+      
       plt_fun(plt_dat, x = "hpa_pgml", y = "mean",
               xname = switch(hpa_type,
                              "hpa_ms_pgml" = "Plasma PeptideAtlas [pg/mL]",
                              "hpa_im_pgml" = "HPA immunoassay [pg/mL]"),
               yname = "This study, Plasma [pg/mL]",
               title = if (hpa_type == "hpa_ms_pgml") method else NULL, lines = "10x",
-              pt_col = ifelse(method == "PRM", "#FDBF6F", "#FB9A99"))
+              pt_col = ifelse(method == "PRM", "#FDBF6F", "#FB9A99")) +
+        geom_text_repel(aes(label = gene),
+                        # draw some separately to avoid overlap and being pushed out of frame
+                        data = plt_dat %>% filter(protein %in% lbl_gene) %>%
+                          filter(!gene %in% c("SERPINF2", "IL6", "IL4", "IL1B", "APOA2")),
+                        nudge_x = -0.25, nudge_y = -0.25) +
+        geom_text_repel(aes(label = gene),
+                        data = plt_dat %>% filter(protein %in% lbl_gene) %>%
+                          filter(gene %in% c("SERPINF2"))) +
+        geom_text_repel(aes(label = gene),
+                        data = plt_dat %>% filter(protein %in% lbl_gene) %>%
+                          filter(gene %in% c("IL6", "IL4", "APOA2", "IL1B")),
+                        nudge_x = -0.25)
     }))
   hpa_plts_dbs <- conc %>%
-    select(gene, mean, hpa_ms_pgml, hpa_im_pgml, sampletype, method) %>%
+    select(protein, gene, mean, hpa_ms_pgml, hpa_im_pgml, sampletype, method) %>%
     filter(sampletype == "DBS") %>%
     pivot_longer(c(hpa_ms_pgml, hpa_im_pgml), names_to = "hpa_type", values_to = "hpa_pgml") %>%
     group_by(hpa_type, method) %>% nest() %>%
     mutate(plt = map(data, function(plt_dat) {
+      lbl_gene <- plt_dat %>%
+        mutate(conc_diff = abs(log10(mean) - log10(hpa_pgml))) %>%
+        # (one per gene)
+        slice_max(conc_diff, n = 1, by = gene) %>%
+        slice_max(conc_diff, n = 3) %>%
+        pull(protein)
+      
       plt_fun(plt_dat, x = "hpa_pgml", y = "mean",
               xname = switch(hpa_type,
                              "hpa_ms_pgml" = "Plasma PeptideAtlas [pg/mL]",
                              "hpa_im_pgml" = "HPA immunoassay [pg/mL]"),
               yname = "This study, DBS [pg/mL]",
               title = if (hpa_type == "hpa_ms_pgml") method else NULL, lines = "10x",
-              pt_col = ifelse(method == "PRM", "#FDBF6F", "#FB9A99"))
+              pt_col = ifelse(method == "PRM", "#FDBF6F", "#FB9A99")) +
+        geom_text_repel(aes(label = gene), data = plt_dat %>% filter(protein %in% lbl_gene))
     }))
   
   # return(list(ms = select(plt_ms, -data), im = select(plt_im, -data)))

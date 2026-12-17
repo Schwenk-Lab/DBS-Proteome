@@ -49,7 +49,6 @@ source("functions_da.R")
 source("functions_wgcna.R")
 source("functions_ml.R")
 source("functions_misc.R")
-# source("functions_data_sharing.R")
 
 source("load_data.r")
 source("ggsave_multi.r")
@@ -322,24 +321,24 @@ list(
   tar_target(
     paired_corr_raw_file,
     ggsave(make_filename("qc", "paired_corr_raw.pdf"),
-           make_paired_corr_barplot(qc_raw, metadata),
+           make_paired_corr_barplot(qc_raw, metadata, facet_method = TRUE,
+                                    add_random_pairs = NULL, col_by = "detectability"),
            height = 6, width = 10),
     format = "file"
   ),
   tar_target(
     paired_corr_abd_file,
-    ggsave(make_filename("qc", "paired_corr_abd.pdf"),
-           make_paired_corr_barplot(qc_abd, metadata) + theme(legend.position = "none"),
-           height = 6, width = 6),
+    {
+      set.seed(123)
+      ggsave(make_filename("qc", "paired_corr_abd.pdf"),
+             make_paired_corr_barplot(qc_abd, metadata, facet_method = TRUE,
+                                      add_random_pairs = data_abd, col_by = "method") &
+               theme(legend.position = "none"),
+             height = 6, width = 6)
+    },
     format = "file"
   ),
-  tar_target(
-    paired_corr_abd_overall_file,
-    ggsave(make_filename("qc", "paired_corr_abd_overall.pdf"),
-           make_paired_corr_barplot(qc_abd, metadata, FALSE) + theme(legend.position = "none"),
-           height = 3, width = 5),
-    format = "file"
-  ),
+  
   # Save plots for CVs
   tar_target(
     cv_barplot_raw,
@@ -472,9 +471,11 @@ list(
   tar_target(
     lr_preclin_pqn_betaplot,
     ggsave(filename = make_filename("analysis", "linreg_betabeta_pqn.pdf"),
-           plot = (make_betabeta_plot(lr_preclin_pqn, "sex", .05, paired_cor = qc_pqn$corr) +
+           plot = (make_betabeta_plot(lr_preclin_pqn, "sex", .05, paired_cor = qc_pqn$corr,
+                                      lbl_quadr = c(5, 0, 3, 1), lbl_size = 3) +
                      labs(title = "Sex")) +
-             (make_betabeta_plot(lr_preclin_pqn, "age_num", .05, paired_cor = qc_pqn$corr) +
+             (make_betabeta_plot(lr_preclin_pqn, "age_num", .05, paired_cor = qc_pqn$corr,
+                                 lbl_quadr = c(4, 0, 4, 2), lbl_size = 3) +
                 labs(title = "Age")) +
              plot_layout(axis_titles = "collect", guides = "collect"),
            height = 4, width = 8),
@@ -552,6 +553,13 @@ list(
   tar_target(
     volcano_abd_anchor,
     ggsave(filename = make_filename("analysis", "volcano_abd_anchor.pdf"),
+           plot = make_volcano_plot(da_abd_anchor$results, logFC, adj_p),
+           height = 4, width = 4.5),
+    format = "file"
+  ),
+  tar_target(
+    volcano_abd_anchor_per_method,
+    ggsave(filename = make_filename("analysis", "volcano_abd_anchor_per_method.pdf"),
            plot = make_volcano_plot(da_abd_anchor$results, logFC, adj_p, facet_by = method),
            height = 8, width = 9),
     format = "file"
@@ -560,7 +568,7 @@ list(
   tar_target(
     volc_dens_abd_anchor,
     ggsave(filename = make_filename("analysis", "volc_dens_abd_anchor.pdf"),
-           plot = make_dens_volc_plot(da_abd_anchor),
+           plot = make_dens_volc_plot(da_abd_anchor, metadata),
            height = 8, width = 4.5),
     format = "file"
   ),
@@ -961,7 +969,7 @@ list(
     hba_cor_plot,
     ggsave(make_filename("qc", "HBA1_correlation.pdf"),
            plot_hba_cor(hba_cor, metadata)$scatter,
-           height = 7, width = 7),
+           height = 5, width = 5),
     format = "file"
   ),
   
@@ -971,6 +979,12 @@ list(
     get_median_conc_all(data_raw, data_pqn, data_abd, metadata)
   ),
   
+  # Inter-day CVs from DIA and NULISA (calculated externally on new data)
+  tar_target(
+    inter_cv,
+    read_csv("../../Data/external/inter_day_cv.csv", show_col_types = FALSE)
+  ),
+  
   # Big spreadsheet for different tables
   tar_target(
     big_table_file,
@@ -978,6 +992,7 @@ list(
                     median_values = prot_median_values,
                     qc_raw = qc_raw, qc_pqn = qc_pqn,
                     hba_cor = hba_cor,
+                    inter_cv = inter_cv,
                     da_results = da_abd_anchor,
                     corr_results = qc_raw$corr,
                     conc_table = conc_table,
@@ -987,7 +1002,8 @@ list(
                     dupl_corr = dupl_corr,
                     wgcna_results = wgcna,
                     wgcna_fisher = wgcna_fisher,
-                    wgcna_module_tbl = wgcna_module_table),
+                    wgcna_module_tbl = wgcna_module_table,
+                    wgcna_trait_cor = wgcna_trait_cor),
     format = "file"
   ),
   

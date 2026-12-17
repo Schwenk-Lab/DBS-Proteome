@@ -127,7 +127,7 @@ get_logfc_categs <- function(da_in,
 }
 
 # Density and volcano plots for the da analysis
-make_dens_volc_plot <- function(da_in) {
+make_dens_volc_plot <- function(da_in, metadata) {
   dens <- plot_logfc_categs(da_in, n = 1024, fill = TRUE, labels = TRUE,
                             symm_x = 0, fill_col = c("#a6cee3", "grey90", "#FB9A99"),
                             labels_x = c(-10, 0, 10), labels_y = c(.1, .25, .1)) +
@@ -142,6 +142,15 @@ make_dens_volc_plot <- function(da_in) {
                         values = c("#A6CEE3", "#D9D9D9", "#FB9A99") %>%
                           setNames(levels(da_in$results$category))
                       )) +
+    # Add names of some proteins at the extremes
+    geom_text_repel(aes(x = logFC, y = -log10(p), label = gene),
+                    data = slice_max(da_in$results, logFC, n = 3) %>%
+                      left_join(metadata$prot_info %>% select(name = protein, gene), by = "name")) +
+    geom_text_repel(aes(x = logFC, y = -log10(p), label = gene),
+                    data = slice_min(da_in$results, logFC, n = 3) %>%
+                      left_join(metadata$prot_info %>% select(name = protein, gene), by = "name"),
+                    nudge_x = -.5) +
+    geom_vline(xintercept = 0, linetype = 3) +
     labs(x = "Log2(fold change)", y = "-Log10(adjusted p-value)") +
     plot_theme(12, theme_classic()) +
     theme(legend.position = "none")

@@ -103,6 +103,17 @@ get_quant_prot <- function(data_in, metadata) {
     pivot_wider(id_cols = samples, names_from = name, values_from = value)
 }
 
+# dplyr slice_min and slice_max combined
+slice_both <- function(x, order_by, n_min, n_max, prop_min, prop_max,
+                       by = NULL, with_ties = TRUE, na_rm = TRUE) {
+  bind_rows(
+    slice_min(x, order_by = {{order_by}}, n = n_min, prop = prop_min,
+              by = {{by}}, with_ties = with_ties, na_rm = na_rm),
+    slice_max(x, order_by = {{order_by}}, n = n_max, prop = prop_max,
+              by = {{by}}, with_ties = with_ties, na_rm = na_rm)
+  )
+}
+
 # Global theme for plots
 plot_theme <- function(text_size = 14, base_theme = theme_bw()) {
   base_theme +

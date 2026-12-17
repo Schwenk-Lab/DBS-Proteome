@@ -485,9 +485,16 @@ plot_ml_plots <- function(var, model_list, pred_list, auc_list, acc_list, metada
       plt_dat <- model$model$varimp_data
     }
     
+    # Add number of platforms an assay is included in
+    n_plat <- metadata$prot_info %>% filter(protein %in% plt_dat$Variable) %>%
+      summarise(n_platforms = length(unique(method)), .by = gene) %>%
+      left_join(metadata$prot_info %>% select(protein, gene), by = "gene") %>%
+      select(-gene)
+    
     plt_dat %>%
       # Get top 25 (if there are that many)
       slice_max(Importance, n = 20) %>%
+      left_join(n_plat, by = c("Variable" = "protein")) %>%
       # Shorten PRM names (otherwise they make the names super long)
       # Use the same as in the concentration table
       left_join(conc_table %>%
@@ -497,13 +504,15 @@ plot_ml_plots <- function(var, model_list, pred_list, auc_list, acc_list, metada
                 by = c("Variable" = "Gene_extended")) %>%
       mutate(Variable = case_when(is.na(Gene_extended_short) ~ Variable,
                                   TRUE ~ Gene_extended_short)) %>%
+      mutate(Variable = case_when(n_platforms > 1 ~ paste0(Variable, " (", n_platforms, ")"),
+                                  TRUE ~ Variable)) %>%
       ggplot(aes(xend = 0, x = Importance,
                  y = reorder(Variable, Importance), yend = reorder(Variable, Importance))) +
       geom_segment(show.legend = FALSE) +
       geom_point(show.legend = FALSE) +
       scale_x_continuous(expand = expansion(c(0, .05))) +
       # scale_colour_manual(values = c("TRUE" = "black", "FALSE" = "grey")) +
-      labs(x = "Importance", y = "Assay")
+      labs(x = "Importance", y = "Assay (N platforms targeting)")
   })
   
   return(

@@ -2,6 +2,7 @@
 write_big_table <- function(metadata, median_values,
                             qc_raw, qc_pqn,
                             hba_cor,
+                            inter_cv,
                             da_results,
                             corr_results,
                             conc_table,
@@ -10,10 +11,12 @@ write_big_table <- function(metadata, median_values,
                             dupl_corr,
                             wgcna_results,
                             wgcna_fisher,
-                            wgcna_module_tbl) {
+                            wgcna_module_tbl,
+                            wgcna_trait_cor) {
   # median_values, data frame of median values for each assay and data version
   # qc_raw,qc_pqn, QC results for raw and PQN data for CV and IQR columns
   # hba_cor, correlations with HBA1 from raw data
+  # inter_cv, inter-day CVs from DIA and NULISA
   # da_results, differential abundance results
   # corr_results, paired correlations (raw data)
   # conc_table, concentration table from absquant assays
@@ -25,6 +28,7 @@ write_big_table <- function(metadata, median_values,
   # wgcna_results, results from run_wgcna
   # wgcna_fisher_clust, results from fisher tests on wgcna modules
   # wgcna_module_tbl, summary table of module sizes, QC things, and preservation
+  # wgcna_trait_cor, wgcna ME correlation with traits
   
   # Calculate median CVs of the individuals for each assay
   cv_tbl_raw <- qc_raw$cv %>%
@@ -83,7 +87,8 @@ write_big_table <- function(metadata, median_values,
     "S2, concentrations" = conc_table %>%
       rename_with(tolower) %>%
       rename(platform = method),
-    "S3, associations" = assoc_results %>%
+    "S3, inter-day CV" = inter_cv,
+    "S4, associations" = assoc_results %>%
       rename(estimate = est, variable = response) %>%
       pivot_wider(id_cols = c(name, sampletype),
                   names_from = variable,
@@ -93,17 +98,22 @@ write_big_table <- function(metadata, median_values,
                   select(protein, gene, uniprot),
                 by = c("assay" = "protein")) %>%
       relocate(assay, gene, uniprot),
-    "S4, DA results" = da_results$results %>%
+    "S5, DA results" = da_results$results %>%
       rename(assay = name) %>%
       select(-method),
-    "S5, Paired assay correlation" = dupl_corr %>%
+    "S6, Paired assay correlation" = dupl_corr %>%
       rename(assay1 = prot1, assay2 = prot2, rho = corr, platforms = methods) %>%
       pivot_wider(id_cols = c(gene, assay1, assay2, platforms),
                   names_from = sampletype, values_from = rho) %>%
       rename(rho_DBS = DBS, rho_Plasma = Plasma) %>%
       mutate(rho_delta = rho_DBS - rho_Plasma),
-    "S6, WGCNA module summary" = wgcna_module_tbl,
-    "S7, WGCNA Fisher test results" = wgcna_fisher_clust %>%
+    "S7, WGCNA module summary" = wgcna_module_tbl,
+    "S8, WGCNA trait correlation" = wgcna_trait_cor %>%
+      select(trait = row, module = col, rho, p = p_val, adj_p = p_adj) %>%
+      mutate(sampletype = case_when(str_detect(module, "^MP") ~ "Plasma",
+                                    str_detect(module, "^MD") ~ "DBS"),
+             .before = trait),
+    "S9, WGCNA Fisher test results" = wgcna_fisher_clust %>%
       rename(hpa_category = category, hpa_cluster = cluster, adj_p = p_adj) %>%
       ungroup() %>%
       select(-sampletype)
@@ -163,12 +173,14 @@ write_big_table <- function(metadata, median_values,
       Column == "gene_extended_short" ~ "Assay identifier where the peptide has been given a number instead",
       Column == "X_conc" ~ "Mean, median, minimum, maximum, and standard deviation of the concentration",
       Column == "detectability" ~ "Percentage of sample where the assay was detected (for that sample type).",
-      Sheet == "S3, associations" & is.na(Column) ~ "Linear associations between pre-analytical/analytical variables and protein levels",
+      Sheet == "S3, inter-day CV" & is.na(Column) ~ "Inter-day coefficient of variation for protein targets by DIA-MS and NULISA",
+      Column == "mean_inter_CV_percent" ~ "Inter-day coefficient of variation [%] in plasma and DBS. The mean of the CV% from two individuals with three replicates each. From ProtPQN-normalised data",
+      Sheet == "S4, associations" & is.na(Column) ~ "Linear associations between pre-analytical/analytical variables and protein levels",
       Column == "sampletype" ~ "Sample type included in analysis",
       Column == "estimate_X" ~ "Estimate from linear model for variable X",
       Column == "p_X" ~ "P-value from linear model for variable X",
       Column == "adj_p_X" ~ "Adjusted p-value (FDR) from variable X",
-      Sheet == "S4, DA results" & is.na(Column) ~ "Differential abundance analysis results from limma",
+      Sheet == "S5, DA results" & is.na(Column) ~ "Differential abundance analysis results from limma",
       Column == "logFC" ~ "log2(fold change) (DBS / plasma) of assay",
       Column == "anchor" ~ "Anchor used to shift logFC distribution",
       Column == "average_value" ~ "Average value across all samples",
@@ -177,11 +189,11 @@ write_big_table <- function(metadata, median_values,
       Column == "adj_p" ~ "Adjusted p-value (Benjamini-Hochberg, FDR)",
       Column == "B" ~ "Log-odds that a protein is differentially abundant",
       Column == "category" ~ "Abundance category based on fold change",
-      Sheet == "S5, Paired assay correlation" & is.na(Column) ~ "Correlations between assays targeting the same protein.",
+      Sheet == "S6, Paired assay correlation" & is.na(Column) ~ "Correlations between assays targeting the same protein.",
       Column == "assayN" ~ "The two assays being compared",
       Column == "platforms" ~ "The platforms that the assays belong to",
       Column == "rho_X" ~ "Spearman correlation in plasma, DBS samples, and the difference (DBS - plasma)",
-      Sheet == "S6, WGCNA module summary" & is.na(Column) ~ "Summary statistics for WGCNA modules",
+      Sheet == "S7, WGCNA module summary" & is.na(Column) ~ "Summary statistics for WGCNA modules",
       Column == "n_assays" ~ "Number of assays in the module",
       Column == "percent_proteome" ~ "The percent of the shared proteome made up the the assays in the module",
       Column == "n_proteins" ~ "Number of proteins targeted by the assays in the module",
@@ -196,7 +208,10 @@ write_big_table <- function(metadata, median_values,
       Column == "percent_X" ~ "Percent of assays measured by the different platforms (X: dia, pea, nulisa, prm)",
       Column == "z_X" ~ "Z summary statistic for the module, where X is either the quality or preservation metric",
       Column == "median_rank_X" ~ "Median rank statistic for the module, where X is either the quality or the preservation metric",
-      Sheet == "S7, WGCNA Fisher test results" & is.na(Column) ~ "Results from Fisher's exact test on WGCNA module HPA cluster annotations",
+      Sheet == "S8, WGCNA trait correlation" & is.na(Column) ~ "Results from correlation analysis of WGCNA module with trait information",
+      Column == "trait" ~ "Tested variable",
+      Column == "rho" ~ "Spearman correlation",
+      Sheet == "S9, WGCNA Fisher test results" & is.na(Column) ~ "Results from Fisher's exact test on WGCNA module HPA cluster annotations",
       Column == "hpa_category" ~ "HPA expression category",
       Column == "module" ~ "WGCNA module. Those with P are made from plasma samples and those with D are made from DBS samples",
       Column == "hpa_cluster" ~ "Cluster within the HPA expression category. Clusters of the same cell type or tissue have been merged"
